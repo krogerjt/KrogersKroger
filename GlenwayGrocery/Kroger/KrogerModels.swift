@@ -110,7 +110,7 @@ struct AisleInfo: Hashable, Codable {
     var shelf: String?
 }
 
-struct ProductSummary: Identifiable, Hashable {
+struct ProductSummary: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let brand: String?

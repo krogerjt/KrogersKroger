@@ -65,3 +65,39 @@ final class PredictionTests: XCTestCase {
         XCTAssertTrue(Predictions.suggestions(history: history, onList: ["milk"], now: now).isEmpty)
     }
 }
+
+final class SearchTermCleanerTests: XCTestCase {
+    func testSpellsOutSizesTheWayKrogerDoes() {
+        XCTAssertEqual(SearchTermCleaner.clean("Diet Coke two liter"), "diet coke 2 liter")
+        XCTAssertEqual(SearchTermCleaner.clean("diet coke 2L"), "diet coke 2 liter")
+        XCTAssertEqual(SearchTermCleaner.clean("a gallon of 2% milk"), "gal 2% milk")
+        XCTAssertEqual(SearchTermCleaner.clean("some bananas"), "bananas")
+    }
+}
+
+@MainActor
+final class ProductSuggesterTests: XCTestCase {
+    func testParsesSearchPlan() {
+        let json = JSONValue.parse(#"{"items":[{"line":"Diet Coke two liter","queries":["Diet Coke 2 liter"," ","Coca-Cola diet 2 l","x","y"]}]}"#)!
+        let plans = ProductSuggester.parsePlans(json)
+        XCTAssertEqual(plans, [.init(line: "Diet Coke two liter", queries: ["Diet Coke 2 liter", "Coca-Cola diet 2 l", "x"])])
+    }
+
+    func testParsesPicksAndConfidence() {
+        let json = JSONValue.parse(#"{"items":[{"line":"eggs","confident":false,"picks":[{"product_id":"1","reason":"store brand dozen"},{"product_id":"2","reason":"cage free"}]}]}"#)!
+        let choices = ProductSuggester.parseChoices(json)
+        XCTAssertEqual(choices.first?.picks.map(\.productId), ["1", "2"])
+        XCTAssertEqual(choices.first?.confident, false)
+    }
+
+    func testSuggestionsSurviveSaving() {
+        let item = GroceryItem(name: "Diet Coke two liter")
+        item.suggestions = [ProductSummary(id: "0004900002891", name: "Diet Coke Soda", size: "2 L",
+                                           imageURL: URL(string: "https://example.com/a.jpg"), regularPrice: 3.49,
+                                           aisle: AisleInfo(label: "Aisle 10", number: 10))]
+        XCTAssertEqual(item.suggestions.first?.name, "Diet Coke Soda")
+        XCTAssertEqual(item.suggestions.first?.aisle?.number, 10)
+        item.suggestions = []
+        XCTAssertNil(item.suggestionsData)
+    }
+}

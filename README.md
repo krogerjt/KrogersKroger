@@ -9,6 +9,11 @@ live price, sale price and aisle, and the list sorts itself into a walking route
 - **Aisle-sorted list**: bakery and produce first, numbered aisles in order, then meat, dairy and frozen.
   Set an aisle by hand once (swipe right) and the app remembers it.
 - **Quick add**: "eggs, 2 milk, bananas" becomes three items, each auto-matched to a Glenway product.
+- **AI product suggestions**: the assistant reads what you type ("Diet Coke two liter", "the good greek yogurt"),
+  searches Glenway the way Kroger names things, and suggests up to 3 real products under the item. When it's sure,
+  the best pick is applied and the others stay as alternatives; otherwise tap the one you want. Works with OpenAI
+  or Claude (two short calls per batch of typed items); turn it off in Settings. Without an AI key, typed sizes are
+  cleaned up ("two liter" to "2 liter") and Kroger's top results are offered.
 - **Barcode scan** an empty box to re-add the exact product.
 - **Running total, savings and weekly budget** bar.
 - **Price watch**: swipe right on an item and get a notification when it goes on sale. Prices refresh
