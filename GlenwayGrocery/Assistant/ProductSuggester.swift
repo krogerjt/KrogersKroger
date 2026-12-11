@@ -53,7 +53,7 @@ enum ProductSuggester {
             item.suggestedQuery = queries.first
             var found: [ProductSummary] = []
             for q in queries.prefix(3) {
-                guard let results = try? await KrogerClient.shared.searchProducts(q, locationId: loc, limit: 10) else { continue }
+                guard let results = try? await KrogerClient.shared.searchProducts(q, locationId: loc, limit: 25) else { continue }
                 for r in results where !found.contains(where: { $0.id == r.id }) { found.append(r) }
             }
             candidates[item.id] = found
@@ -81,8 +81,10 @@ enum ProductSuggester {
                 reason = choice.picks.first?.reason
             } else {
                 // No AI: keep the old behavior of taking Kroger's best match, with two alternatives.
-                picked = Array(pool.prefix(3))
-                confident = true
+                let ranked = SearchTermCleaner.rank(pool, for: item.name)
+                picked = Array(ranked.prefix(3))
+                // Sure enough to auto-apply only if no size was typed, or the top result has that size.
+                confident = sizeMatches(ranked[0], item.name)
             }
             guard let best = picked.first else { item.suggestions = Array(pool.prefix(3)); continue }
             if confident && item.productId == nil {
@@ -94,6 +96,11 @@ enum ProductSuggester {
             item.suggestionReason = reason
         }
         store.save()
+    }
+
+    private static func sizeMatches(_ p: ProductSummary, _ line: String) -> Bool {
+        guard let wanted = SearchTermCleaner.split(line).size else { return true }
+        return SearchTermCleaner.size(of: p.size).contains { $0.unit == wanted.unit && abs($0.amount - wanted.amount) < 0.01 }
     }
 
     // MARK: AI calls
@@ -124,15 +131,17 @@ enum ProductSuggester {
 
     static let planPrompt = """
     You turn lines from a grocery list into searches for the Kroger product search API. For each line, give 1 to 3 \
-    short search terms (2 to 5 words) most likely to find the exact product the shopper means: brand, product, and \
-    size in the store's words. Write sizes as Kroger does ("2 liter", "12 pk", "1 gal", "16 oz"), spell brands \
-    correctly, and drop filler words. Put the best term first. Copy each line back exactly in "line".
+    short search terms (1 to 4 words) most likely to find the product the shopper means: brand and product only. \
+    Never put a size, quantity, count or unit in a search term: Kroger search returns nothing for "Diet Coke 2 liter" \
+    but finds it under "Diet Coke", and the size is chosen from the results later. Spell brands correctly and drop \
+    filler words. Put the best term first; add a broader term as a backup. Copy each line back exactly in "line".
     """
 
     static let choosePrompt = """
     You pick real products from Kroger search results for lines on a grocery list. For each line, choose up to 3 \
     product_ids from that line's candidates only, best first. Match what the shopper wrote: brand, flavor, diet or \
-    regular, and size matter most. If a size or brand isn't named, prefer the common everyday size and cheaper store \
+    regular, and size matter most. The searches left the size out on purpose, so read each candidate's size field \
+    to find the size the shopper typed (2 liter is "2 L", a dozen eggs is "12 ct"). If a size or brand isn't named, prefer the common everyday size and cheaper store \
     brand when it fits. Set confident to true only when the first pick is clearly what the shopper meant. Give each \
     pick a reason of at most 8 words. Copy each line back exactly in "line".
     """
@@ -183,38 +192,97 @@ final class SuggestionStatus {
     var pending: Set<UUID> = []
 }
 
-/// No-AI fallback: makes a typed line friendlier to Kroger search ("Diet Coke two liter" -> "diet coke 2 liter").
+/// Kroger's search finds nothing when the term includes a size or count ("Diet Coke 2 liter").
+/// So we search with the product words only ("diet coke") and use the size to pick from the results.
 enum SearchTermCleaner {
-    private static let numbers: [String: String] = [
-        "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
-        "eight": "8", "nine": "9", "ten": "10", "twelve": "12", "half": "1/2", "dozen": "12 ct",
+    struct Split: Equatable {
+        let terms: String
+        let size: Size?
+    }
+
+    /// A size like 2 liter, 12 pk, 1 gal. Units are normalized so "2L" and "2 liter" compare equal.
+    struct Size: Equatable {
+        let amount: Double
+        let unit: String
+    }
+
+    private static let numbers: [String: Double] = [
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+        "eight": 8, "nine": 9, "ten": 10, "twelve": 12, "half": 0.5, "dozen": 12,
     ]
     private static let units: [String: String] = [
-        "litre": "liter", "litres": "liter", "liters": "liter", "ltr": "liter",
-        "gallon": "gal", "gallons": "gal", "ounce": "oz", "ounces": "oz",
-        "pack": "pk", "packs": "pk", "pounds": "lb", "pound": "lb", "lbs": "lb",
+        "l": "l", "liter": "l", "liters": "l", "litre": "l", "litres": "l", "ltr": "l",
+        "gal": "gal", "gallon": "gal", "gallons": "gal",
+        "oz": "oz", "ounce": "oz", "ounces": "oz", "floz": "oz",
+        "lb": "lb", "lbs": "lb", "pound": "lb", "pounds": "lb",
+        "pk": "pk", "pack": "pk", "packs": "pk", "ct": "ct", "count": "ct",
+        "ml": "ml", "qt": "qt", "quart": "qt", "pt": "pt", "pint": "pt",
     ]
-    private static let filler: Set<String> = ["a", "an", "some", "of", "the", "please", "get", "more"]
+    private static let filler: Set<String> = ["a", "an", "some", "of", "the", "please", "get", "more", "bottle", "bottles", "x", "fl"]
 
-    static func clean(_ line: String) -> String {
-        var words = line.lowercased()
+    static func clean(_ line: String) -> String { split(line).terms }
+
+    static func split(_ line: String) -> Split {
+        let words = tokens(line)
+        var size: Size?
+        var keep: [String] = []
+        var i = 0
+        while i < words.count {
+            let w = words[i]
+            let amount = Double(w) ?? numbers[w]
+            if let amount {
+                var j = i + 1
+                if j < words.count, words[j] == "fl" { j += 1 }
+                if j < words.count, let unit = units[words[j]] {
+                    if size == nil { size = Size(amount: amount, unit: unit) }
+                    i = j + 1; continue
+                }
+            }
+            if amount != nil || units[w] != nil || filler.contains(w) {
+                i += 1; continue
+            }
+            keep.append(w); i += 1
+        }
+        let terms = keep.joined(separator: " ")
+        return Split(terms: terms.isEmpty ? line : terms, size: size)
+    }
+
+    /// Reads a Kroger size string ("2 L", "12 ct / 12 fl oz", "1 gal").
+    static func size(of productSize: String?) -> [Size] {
+        guard let productSize else { return [] }
+        let t = tokens(productSize)
+        var out: [Size] = []
+        for (i, w) in t.enumerated() {
+            guard let amount = Double(w) ?? numbers[w] else { continue }
+            var j = i + 1
+            if j < t.count, t[j] == "fl" { j += 1 }
+            if j < t.count, let unit = units[t[j]] { out.append(Size(amount: amount, unit: unit)) }
+        }
+        return out
+    }
+
+    /// Puts products whose size matches the typed size first, keeping Kroger's order otherwise.
+    static func rank(_ products: [ProductSummary], for line: String) -> [ProductSummary] {
+        guard let wanted = split(line).size else { return products }
+        let matches = products.filter { p in size(of: p.size).contains { $0.unit == wanted.unit && abs($0.amount - wanted.amount) < 0.01 } }
+        return matches + products.filter { p in !matches.contains { $0.id == p.id } }
+    }
+
+    private static func tokens(_ text: String) -> [String] {
+        var words = text.lowercased()
             .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "/", with: " ")
             .split(whereSeparator: { $0 == " " || $0 == "," })
             .map(String.init)
-        // "2liter" / "2l" -> "2 liter"
+        // "2l" / "12oz" -> "2", "l"
         words = words.flatMap { w -> [String] in
-            if w.range(of: #"^\d+(\.\d+)?(l|liter|litre|oz|pk|ct|lb|gal)$"#, options: .regularExpression) != nil {
+            if w.range(of: #"^\d+(\.\d+)?[a-z]+$"#, options: .regularExpression) != nil {
                 let digits = w.prefix(while: { $0.isNumber || $0 == "." })
-                let unit = String(w.dropFirst(digits.count))
-                return [String(digits), unit == "l" ? "liter" : unit]
+                return [String(digits), String(w.dropFirst(digits.count))]
             }
             return [w]
         }
-        let mapped = words
-            .filter { !filler.contains($0) }
-            .map { numbers[$0] ?? units[$0] ?? $0 }
-        let out = mapped.joined(separator: " ")
-        return out.isEmpty ? line : out
+        return words
     }
 }
 

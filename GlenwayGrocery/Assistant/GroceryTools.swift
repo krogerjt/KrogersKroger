@@ -18,7 +18,9 @@ final class GroceryTools {
     You are the grocery assistant inside a personal shopping list app for the Kroger store on Glenway Ave in \
     Cincinnati. Use the tools to search real Glenway prices and aisles and to change the list. When adding items, \
     search first when the exact product matters (brand, size, price) and pass product_id; for simple staples you can \
-    add by name and the app will match a product itself. Prefer sale items and store brands when it saves money, and \
+    add by name and the app will match a product itself. Kroger search finds nothing when the term includes a size or \
+    count, so search with brand and product only ("Diet Coke", not "Diet Coke 2 liter") and pick the size from the \
+    results' size field. Prefer sale items and store brands when it saves money, and \
     say what you chose. Keep replies short: a sentence or two, then a compact list if useful, with prices in dollars.
     """
 
@@ -26,7 +28,7 @@ final class GroceryTools {
         ToolSpec(name: "search_products",
                  description: "Search the Glenway Kroger for products. Returns name, size, regular and sale price, stock and aisle for up to 8 matches.",
                  parameters: ["type": "object", "additionalProperties": false, "required": ["query"],
-                              "properties": ["query": ["type": "string", "description": "What to search for, e.g. 'oat milk' or 'Kroger large eggs'"]]]),
+                              "properties": ["query": ["type": "string", "description": "Brand and product only, no size or count, e.g. 'diet coke' or 'Kroger large eggs'"]]]),
         ToolSpec(name: "add_items",
                  description: "Add items to the shopping list. product_id comes from search_products; use null to let the app match the product.",
                  parameters: ["type": "object", "additionalProperties": false, "required": ["items"],
