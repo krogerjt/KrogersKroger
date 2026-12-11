@@ -61,8 +61,9 @@ struct SettingsScreen: View {
                         TextField("Model", text: $settings.anthropicModel)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
+                    Toggle("Suggest products for typed items", isOn: $settings.smartSuggestions)
                 } header: { Text("Assistant") } footer: {
-                    Text("Keys are stored in your Keychain and sent only to the provider you pick.")
+                    Text("Keys are stored in your Keychain and sent only to the provider you pick. With suggestions on, the AI reads each item you type and picks real Glenway products for it.")
                 }
 
                 Section("Budget") {

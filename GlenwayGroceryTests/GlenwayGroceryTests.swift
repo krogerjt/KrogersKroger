@@ -65,3 +65,49 @@ final class PredictionTests: XCTestCase {
         XCTAssertTrue(Predictions.suggestions(history: history, onList: ["milk"], now: now).isEmpty)
     }
 }
+
+final class SearchTermCleanerTests: XCTestCase {
+    func testSearchesWithoutSizeAndKeepsSizeForPicking() {
+        let diet = SearchTermCleaner.Split(terms: "diet coke", size: .init(amount: 2, unit: "l"))
+        XCTAssertEqual(SearchTermCleaner.split("Diet Coke two liter"), diet)
+        XCTAssertEqual(SearchTermCleaner.split("diet coke 2L"), diet)
+        XCTAssertEqual(SearchTermCleaner.split("Diet Coke 2 liter bottle"), diet)
+        XCTAssertEqual(SearchTermCleaner.split("a gallon of 2% milk").terms, "2% milk")
+        XCTAssertEqual(SearchTermCleaner.split("orange juice 52 fl oz").size, .init(amount: 52, unit: "oz"))
+        XCTAssertEqual(SearchTermCleaner.split("some bananas"), .init(terms: "bananas", size: nil))
+    }
+
+    func testPutsTypedSizeFirst() {
+        let can = ProductSummary(id: "1", name: "Diet Coke Soda Cans", size: "12 ct / 12 fl oz")
+        let bottle = ProductSummary(id: "2", name: "Diet Coke Soda", size: "2 L")
+        XCTAssertEqual(SearchTermCleaner.rank([can, bottle], for: "Diet Coke two liter").map(\.id), ["2", "1"])
+        XCTAssertEqual(SearchTermCleaner.rank([can, bottle], for: "Diet Coke").map(\.id), ["1", "2"])
+    }
+}
+
+@MainActor
+final class ProductSuggesterTests: XCTestCase {
+    func testParsesSearchPlan() {
+        let json = JSONValue.parse(#"{"items":[{"line":"Diet Coke two liter","queries":["Diet Coke 2 liter"," ","Coca-Cola diet 2 l","x","y"]}]}"#)!
+        let plans = ProductSuggester.parsePlans(json)
+        XCTAssertEqual(plans, [.init(line: "Diet Coke two liter", queries: ["Diet Coke 2 liter", "Coca-Cola diet 2 l", "x"])])
+    }
+
+    func testParsesPicksAndConfidence() {
+        let json = JSONValue.parse(#"{"items":[{"line":"eggs","confident":false,"picks":[{"product_id":"1","reason":"store brand dozen"},{"product_id":"2","reason":"cage free"}]}]}"#)!
+        let choices = ProductSuggester.parseChoices(json)
+        XCTAssertEqual(choices.first?.picks.map(\.productId), ["1", "2"])
+        XCTAssertEqual(choices.first?.confident, false)
+    }
+
+    func testSuggestionsSurviveSaving() {
+        let item = GroceryItem(name: "Diet Coke two liter")
+        item.suggestions = [ProductSummary(id: "0004900002891", name: "Diet Coke Soda", size: "2 L",
+                                           imageURL: URL(string: "https://example.com/a.jpg"), regularPrice: 3.49,
+                                           aisle: AisleInfo(label: "Aisle 10", number: 10))]
+        XCTAssertEqual(item.suggestions.first?.name, "Diet Coke Soda")
+        XCTAssertEqual(item.suggestions.first?.aisle?.number, 10)
+        item.suggestions = []
+        XCTAssertNil(item.suggestionsData)
+    }
+}

@@ -28,6 +28,11 @@ final class GroceryItem {
     /// Notify when this item goes on sale.
     var isWatched: Bool = false
 
+    // AI product suggestions for what you typed (see ProductSuggester)
+    var suggestionsData: Data?
+    var suggestionReason: String?
+    var suggestedQuery: String?
+
     init(name: String, quantity: Int = 1, note: String = "") {
         self.name = name
         self.quantity = quantity
@@ -51,6 +56,13 @@ final class GroceryItem {
 
     /// Key used to remember aisle corrections and purchase history.
     var memoryKey: String { productId ?? GroceryItem.normalize(name) }
+
+    /// Real products suggested for this line, best first. When the best one was applied
+    /// automatically, these are the alternatives.
+    var suggestions: [ProductSummary] {
+        get { suggestionsData.flatMap { try? JSONDecoder().decode([ProductSummary].self, from: $0) } ?? [] }
+        set { suggestionsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
 
     static func normalize(_ s: String) -> String {
         s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)

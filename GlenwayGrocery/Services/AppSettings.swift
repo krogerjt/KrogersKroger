@@ -26,6 +26,8 @@ final class AppSettings {
     var openAIModel: String { didSet { d.set(openAIModel, forKey: "openAIModel") } }
     var anthropicKey: String { didSet { Keychain.set(anthropicKey, for: "anthropicKey") } }
     var anthropicModel: String { didSet { d.set(anthropicModel, forKey: "anthropicModel") } }
+    /// Let the AI read typed items and pick real products for them.
+    var smartSuggestions: Bool { didSet { d.set(smartSuggestions, forKey: "smartSuggestions") } }
 
     private init() {
         krogerClientId = d.string(forKey: "krogerClientId") ?? ""
@@ -39,6 +41,7 @@ final class AppSettings {
         openAIModel = d.string(forKey: "openAIModel") ?? "gpt-6.2-astra"
         anthropicKey = Keychain.get("anthropicKey") ?? ""
         anthropicModel = d.string(forKey: "anthropicModel") ?? "claude-opus-5-5"
+        smartSuggestions = d.object(forKey: "smartSuggestions") as? Bool ?? true
     }
 
     var hasKroger: Bool { !krogerClientId.isEmpty && !krogerClientSecret.isEmpty && !locationId.isEmpty }

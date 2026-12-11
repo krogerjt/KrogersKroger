@@ -43,7 +43,7 @@ final class GroceryStore {
             apply(product, to: item)
         } else {
             applyAisleMemory(to: item)
-            if autoMatch { Task { await self.autoMatch(item) } }
+            if autoMatch { Task { await ProductSuggester.suggest(for: [item], store: self) } }
         }
         save()
         return item
@@ -53,6 +53,21 @@ final class GroceryStore {
         item.apply(product)
         applyAisleMemory(to: item)
         save()
+    }
+
+    /// You picked a product for this line (from the suggestions or from search).
+    func choose(_ product: ProductSummary, for item: GroceryItem) {
+        item.suggestions = []
+        item.suggestionReason = nil
+        apply(product, to: item)
+    }
+
+    /// Adds several typed lines and suggests products for all of them in one batch.
+    func addTyped(_ parts: [QuickAddParser.Part]) {
+        let added = parts.map { add(name: $0.name, quantity: $0.quantity, autoMatch: false) }
+        let fresh = added.filter { $0.productId == nil }
+        guard !fresh.isEmpty else { return }
+        Task { await ProductSuggester.suggest(for: fresh, store: self) }
     }
 
     func remove(_ item: GroceryItem) {
@@ -97,9 +112,7 @@ final class GroceryStore {
     // MARK: Kroger
 
     func autoMatch(_ item: GroceryItem) async {
-        guard item.productId == nil, let loc = AppSettings.currentLocationId else { return }
-        guard let best = try? await KrogerClient.shared.searchProducts(item.name, locationId: loc, limit: 5).first else { return }
-        apply(best, to: item)
+        await ProductSuggester.suggest(for: [item], store: self)
     }
 
     /// Refreshes prices for everything on the list; returns items that just went on sale.
@@ -107,6 +120,7 @@ final class GroceryStore {
     func refreshPrices() async -> [GroceryItem] {
         guard let loc = AppSettings.currentLocationId else { return [] }
         var newlyOnSale: [GroceryItem] = []
+        var unmatched: [GroceryItem] = []
         for item in items() {
             if let id = item.productId {
                 let wasOnSale = item.isOnSale
@@ -114,10 +128,11 @@ final class GroceryStore {
                     apply(p, to: item)
                     if item.isWatched && item.isOnSale && !wasOnSale { newlyOnSale.append(item) }
                 }
-            } else {
-                await autoMatch(item)
+            } else if item.suggestions.isEmpty && !item.isChecked {
+                unmatched.append(item)
             }
         }
+        await ProductSuggester.suggest(for: unmatched, store: self)
         for item in newlyOnSale { Notifier.saleAlert(for: item) }
         return newlyOnSale
     }

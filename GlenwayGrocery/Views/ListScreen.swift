@@ -56,7 +56,10 @@ struct ListScreen: View {
                 ForEach(AisleSorter.sections(for: items)) { section in
                     Section(section.title) {
                         ForEach(section.items) { item in
-                            ItemRow(item: item) { store.toggle(item) }
+                            ItemRow(item: item,
+                                    onToggle: { store.toggle(item) },
+                                    onChoose: { product in store.choose(product, for: item) },
+                                    onDismissSuggestions: { item.suggestions = []; item.suggestionReason = nil; store.save() })
                                 .contentShape(Rectangle())
                                 .onTapGesture { matchingItem = item }
                                 .swipeActions(edge: .trailing) {
@@ -98,12 +101,12 @@ struct ListScreen: View {
             }
             .safeAreaInset(edge: .bottom) {
                 QuickAddBar(text: $newItemText) { text in
-                    for part in QuickAddParser.split(text) { store.add(name: part.name, quantity: part.quantity) }
+                    store.addTyped(QuickAddParser.split(text))
                 }
             }
             .sheet(item: $matchingItem) { item in
-                ProductSearchScreen(initialQuery: item.name) { product in
-                    store.apply(product, to: item)
+                ProductSearchScreen(initialQuery: item.suggestedQuery ?? item.name) { product in
+                    store.choose(product, for: item)
                 }
             }
             .sheet(isPresented: $showSearch) {
@@ -160,8 +163,28 @@ struct BudgetHeader: View {
 struct ItemRow: View {
     let item: GroceryItem
     let onToggle: () -> Void
+    var onChoose: (ProductSummary) -> Void = { _ in }
+    var onDismissSuggestions: () -> Void = {}
+
+    private var isMatching: Bool { SuggestionStatus.shared.pending.contains(item.id) }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            mainRow
+            if !item.isChecked {
+                let picks = item.suggestions
+                if !picks.isEmpty {
+                    SuggestionStrip(products: picks,
+                                    title: item.productId == nil ? "Pick a product" : "Other options",
+                                    reason: item.productId == nil ? item.suggestionReason : nil,
+                                    onChoose: onChoose, onDismiss: onDismissSuggestions)
+                }
+            }
+        }
+        .opacity(item.isChecked ? 0.5 : 1)
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 12) {
             Button(action: onToggle) {
                 Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
@@ -178,6 +201,7 @@ struct ItemRow: View {
             }
             .frame(width: 40, height: 40)
             .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay { if isMatching { ProgressView() } }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
@@ -189,6 +213,7 @@ struct ItemRow: View {
                     if let size = item.size { Text(size) }
                     if item.stockLevel == "LOW" { Text("Low stock").foregroundStyle(.orange) }
                     if item.stockLevel == "TEMPORARILY_OUT_OF_STOCK" { Text("Out of stock").foregroundStyle(.red) }
+                    if isMatching { Label("Finding products…", systemImage: "sparkles") }
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
@@ -204,7 +229,64 @@ struct ItemRow: View {
                 }
             }
         }
-        .opacity(item.isChecked ? 0.5 : 1)
+    }
+}
+
+/// Real products the AI picked for a typed line. Tap one to use it.
+struct SuggestionStrip: View {
+    let products: [ProductSummary]
+    let title: String
+    let reason: String?
+    let onChoose: (ProductSummary) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                Text(title)
+                if let reason, !reason.isEmpty { Text("· \(reason)").lineLimit(1) }
+                Spacer()
+                Button(action: onDismiss) { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(products) { p in
+                        Button { onChoose(p) } label: { SuggestionCard(product: p) }
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+        .padding(.leading, 40)
+    }
+}
+
+struct SuggestionCard: View {
+    let product: ProductSummary
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AsyncImage(url: product.imageURL) { $0.resizable().scaledToFit() } placeholder: { Color.secondary.opacity(0.1) }
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(product.name).font(.caption).lineLimit(2).foregroundStyle(.primary)
+                HStack(spacing: 4) {
+                    if let price = product.unitPrice {
+                        Text(price, format: .currency(code: "USD")).bold()
+                            .foregroundStyle(product.isOnSale ? .green : .primary)
+                    }
+                    if let size = product.size { Text(size).foregroundStyle(.secondary) }
+                }
+                .font(.caption2)
+            }
+            .frame(width: 130, alignment: .leading)
+        }
+        .padding(8)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
